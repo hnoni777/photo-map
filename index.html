@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>사진 위치 - Kakao Map</title>
+  <script src="https://cdn.jsdelivr.net/npm/exif-js"></script>
+  <script type="text/javascript" src="//dapi.kakao.com/v2/maps/sdk.js?appkey=c473f288616318b4fa69c041aaaed4c3&libraries=services"></script>
+  <style>
+    html, body { height: 100%; margin: 0; background: #000; color: #fff; font-family: 'Noto Sans KR', sans-serif; }
+    #map { width: 100%; height: 45%; }
+    #addrBox { padding: 10px; background: #111; font-size: 14px; line-height: 1.6; }
+    #photo { width: 100%; height: 45%; object-fit: contain; background: #000; display: block; }
+    #photoInput { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); background: #fee500; color: #000; border: none; border-radius: 28px; padding: 12px 22px; font-weight: 600; }
+    b { color: #ffd54f; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <div id="addrBox">📸 앱을 실행하고 사진을 찍거나 선택하세요.</div>
+  <img id="photo" alt="찍은 사진 미리보기" />
+  <input id="photoInput" type="file" accept="image/*" capture="camera" />
+
+  <script>
+    const REST_KEY = "83aa83329de094b2cf52a2e8a34206fa";
+    let map, marker;
+
+    // Kakao 지도 초기 기본 위치 (서울)
+    function initMap() {
+      const container = document.getElementById('map');
+      const options = { center: new kakao.maps.LatLng(37.5665, 126.9780), level: 5 };
+      map = new kakao.maps.Map(container, options);
+    }
+
+    function setMarker(lat, lng) {
+      const position = new kakao.maps.LatLng(lat, lng);
+      map.setCenter(position);
+      map.setLevel(3);
+      if (marker) marker.setMap(null);
+      marker = new kakao.maps.Marker({ position });
+      marker.setMap(map);
+    }
+
+    function coord2address(lat, lng) {
+      // 카카오 REST API expects x=longitude, y=latitude
+      const url = `https://dapi.kakao.com/v2/local/geo/coord2address.json?x=${lng}&y=${lat}&input_coord=WGS84`;
+      return fetch(url, { headers: { Authorization: 'KakaoAK ' + REST_KEY } })
+        .then(r => r.json());
+    }
+
+    function gpsToDecimal(coords, ref) {
+      // coords is [deg, min, sec]
+      let dec = coords[0] + coords[1] / 60 + coords[2] / 3600;
+      if (ref === 'S' || ref === 'W') dec = -dec;
+      return dec;
+    }
+
+    document.getElementById('photoInput').addEventListener('change', function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      document.getElementById('photo').src = URL.createObjectURL(file);
+
+      EXIF.getData(file, function() {
+        const lat = EXIF.getTag(this, 'GPSLatitude');
+        const lng = EXIF.getTag(this, 'GPSLongitude');
+        const latRef = EXIF.getTag(this, 'GPSLatitudeRef') || 'N';
+        const lngRef = EXIF.getTag(this, 'GPSLongitudeRef') || 'E';
+
+        const addrBox = document.getElementById('addrBox');
+
+        if (lat && lng) {
+          const latitude = gpsToDecimal(lat, latRef);
+          const longitude = gpsToDecimal(lng, lngRef);
+
+          // 지도 및 마커
+          setMarker(latitude, longitude);
+
+          // 주소 변환 (도로명 + 지번)
+          coord2address(latitude, longitude)
+            .then(data => {
+              const docs = data.documents || [];
+              if (docs.length === 0) {
+                addrBox.innerHTML = '주소를 찾을 수 없습니다.';
+                return;
+              }
+              const doc = docs[0];
+              const addr = doc.address?.address_name || '';
+              const road = doc.road_address?.address_name || '';
+              addrBox.innerHTML = `<b>도로명주소:</b> ${road || '없음'}<br><b>지번주소:</b> ${addr || '없음'}`;
+            })
+            .catch(err => {
+              console.error(err);
+              addrBox.textContent = '주소 변환 실패 (네트워크 또는 키 문제)';
+            });
+        } else {
+          addrBox.textContent = '사진에 GPS 정보가 없습니다. (카메라의 위치정보 허용 필요)';
+        }
+      });
+    });
+
+    // 초기화
+    window.onload = initMap;
+  </script>
+</body>
+</html>
